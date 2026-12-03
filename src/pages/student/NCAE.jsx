@@ -5,11 +5,57 @@ import { supabase } from '../../services/supabase'
 import './Auth.css'
 
 function NCAE() {
+  const [method, setMethod] = useState('')
   const [file, setFile] = useState(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
+  const [reviewing, setReviewing] = useState(false)
 
-  const handleSubmit = async (event) => {
+  const [examYear, setExamYear] = useState('')
+  const [scoreData, setScoreData] = useState({
+    gsa: {},
+    shsTracks: {},
+    occupationalInterests: {},
+    trackChoices: {},
+  })
+
+  const updateScore = (section, field, key, value) => {
+    setScoreData(previous => ({
+      ...previous,
+      [section]: {
+        ...previous[section],
+        [field]: {
+          ...previous[section][field],
+          [key]: value,
+        },
+      },
+    }))
+  }
+
+  const saveSubmission = async (submissionMethod, filePath = null) => {
+    const { data: { user }, error: userError } =
+      await supabase.auth.getUser()
+
+    if (userError || !user) {
+      throw new Error('Please log in again before submitting.')
+    }
+
+    const { error } = await supabase
+      .from('ncae_submissions')
+      .insert({
+        student_id: user.id,
+        file_path: filePath,
+        submission_method: submissionMethod,
+        score_data: scoreData,
+        exam_year: examYear ? Number(examYear) : null,
+        status: 'pending_review',
+      })
+
+    if (error) throw error
+  }
+
+  // Upload certificate
+  const handleUpload = async event => {
     event.preventDefault()
     setMessage('')
 
@@ -56,23 +102,10 @@ function NCAE() {
 
       if (uploadError) throw uploadError
 
-      const { error: databaseError } = await supabase
-        .from('ncae_submissions')
-        .insert({
-          student_id: user.id,
-          file_path: filePath,
-          submission_method: 'upload',
-        })
+      setMessage(
+        'Certificate uploaded successfully. Automatic score extraction is not connected yet. Your certificate has not been submitted for Admin review.'
+      )
 
-      if (databaseError) {
-        await supabase.storage
-          .from('ncae-certificates')
-          .remove([filePath])
-
-        throw databaseError
-      }
-
-      setMessage('Your NCAE certificate was submitted successfully! Status: Pending Review.')
       setFile(null)
       event.target.reset()
     } catch (error) {
@@ -82,36 +115,338 @@ function NCAE() {
     }
   }
 
+  // Show confirmation screen instead of saving immediately
+  const handleManualSubmit = event => {
+    event.preventDefault()
+    setMessage('')
+    setReviewing(true)
+  }
+
+  // Save only after student confirms
+  const handleConfirmManualSubmit = async () => {
+    setLoading(true)
+    setMessage('')
+
+    try {
+      await saveSubmission('manual')
+
+      setMessage(
+        'Your NCAE scores have been confirmed and submitted for Admin review.'
+      )
+
+      setReviewing(false)
+      setMethod('')
+      setExamYear('')
+      setScoreData({
+        gsa: {},
+        shsTracks: {},
+        occupationalInterests: {},
+        trackChoices: {},
+      })
+    } catch (error) {
+      setMessage(error.message || 'Something went wrong.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const gsaFields = [
+    'Scientific Ability',
+    'Reading Comprehension',
+    'Verbal Ability',
+    'Mathematical Ability',
+    'Logical Reasoning Ability',
+    'Total',
+  ]
+
+  const trackFields = [
+    'Academic Track',
+    'HUMSS',
+    'STEM',
+    'ABM',
+    'TVL Track',
+    'Sports Track',
+    'Arts and Design Track',
+  ]
+
+  const interestFields = [
+    'Science',
+    'Natural Sciences',
+    'Aquaculture and Agriculture/Forestry',
+    'Engineering',
+    'Business and Finance/Commerce',
+    'Professional Services',
+    'Personal Services',
+    'Computers and Technology',
+    'Media and Communication',
+    'Community Services',
+    'Architecture and Construction',
+    'The Arts',
+    'Fashion',
+    'Military and Law Enforcement',
+    'Spiritual Vocation',
+  ]
+
+  const scoreInput = (section, field, key, label) => (
+    <label key={`${field}-${key}`}>
+      {field} — {label}
+      <input
+        type="number"
+        step="any"
+        value={scoreData[section][field]?.[key] ?? ''}
+        onChange={event =>
+          updateScore(section, field, key, event.target.value)
+        }
+      />
+    </label>
+  )
+
   return (
     <main className="auth-page">
       <section className="auth-card">
         <div className="auth-heading">
           <span className="auth-eyebrow">STUDENT ASSESSMENT</span>
           <h1>NCAE Results</h1>
-          <p>Upload your NCAE certificate for Admin review.</p>
+          <p>
+            Submit your NCAE certificate or enter your scores manually.
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit}>
-          <label>NCAE Certificate</label>
-          <input
-            type="file"
-            accept=".pdf,.jpg,.jpeg,.png"
-            onChange={(event) => setFile(event.target.files[0] || null)}
-            required
-          />
+        {/* Submission method selection */}
+        {!method && (
+          <div>
+            <button
+              type="button"
+              className="auth-submit"
+              onClick={() => {
+                setMessage('')
+                setMethod('upload')
+              }}
+            >
+              Upload NCAE Certificate
+            </button>
 
-          <small>Accepted formats: PDF, JPG, JPEG, PNG. Maximum 10 MB.</small>
+            <button
+              type="button"
+              className="auth-submit"
+              onClick={() => {
+                setMessage('')
+                setMethod('manual')
+              }}
+            >
+              Enter Scores Manually
+            </button>
+          </div>
+        )}
 
-          {message && <p role="status">{message}</p>}
+        {/* Certificate upload */}
+        {method === 'upload' && (
+          <form onSubmit={handleUpload}>
+            <h2>Upload Certificate</h2>
 
+            <label>NCAE Certificate</label>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={event =>
+                setFile(event.target.files[0] || null)
+              }
+              required
+            />
+
+            <small>
+              Accepted formats: PDF, JPG, JPEG, PNG. Maximum 10 MB.
+            </small>
+
+            <label>Exam Year</label>
+            <input
+              type="number"
+              value={examYear}
+              onChange={event => setExamYear(event.target.value)}
+              placeholder="Example: 2025"
+            />
+
+            <button
+              type="submit"
+              className="auth-submit"
+              disabled={loading}
+            >
+              {loading ? 'Uploading...' : 'Upload Certificate'}
+            </button>
+          </form>
+        )}
+
+        {/* Manual score entry */}
+        {method === 'manual' && !reviewing && (
+          <form onSubmit={handleManualSubmit}>
+            <h2>Enter NCAE Scores</h2>
+
+            <label>Exam Year</label>
+            <input
+              type="number"
+              value={examYear}
+              onChange={event => setExamYear(event.target.value)}
+              placeholder="Example: 2025"
+            />
+
+            <h3>General Scholastic Aptitude (GSA)</h3>
+            {gsaFields.map(field => (
+              <div key={field}>
+                {scoreInput('gsa', field, 'standardScore', 'Standard Score')}
+                {scoreInput('gsa', field, 'percentileRank', 'Percentile Rank')}
+              </div>
+            ))}
+
+            <h3>Aptitude Test for SHS Tracks</h3>
+            {trackFields.map(field => (
+              <div key={field}>
+                {scoreInput('shsTracks', field, 'standardScore', 'Standard Score')}
+                {scoreInput('shsTracks', field, 'percentileRank', 'Percentile Rank')}
+              </div>
+            ))}
+
+            <h3>Occupational Interest Inventory (OII)</h3>
+            {interestFields.map(field => (
+              <div key={field}>
+                {scoreInput('occupationalInterests', field, 'percentageScore', 'Percentage Score')}
+                {scoreInput('occupationalInterests', field, 'rankOverall', 'Rank Overall')}
+              </div>
+            ))}
+
+            <h3>Preferred Track and Strand</h3>
+
+            <label>First Track Choice</label>
+            <input
+              value={scoreData.trackChoices.first ?? ''}
+              onChange={event =>
+                setScoreData(previous => ({
+                  ...previous,
+                  trackChoices: {
+                    ...previous.trackChoices,
+                    first: event.target.value,
+                  },
+                }))
+              }
+            />
+
+            <label>Second Track Choice</label>
+            <input
+              value={scoreData.trackChoices.second ?? ''}
+              onChange={event =>
+                setScoreData(previous => ({
+                  ...previous,
+                  trackChoices: {
+                    ...previous.trackChoices,
+                    second: event.target.value,
+                  },
+                }))
+              }
+            />
+
+            <p>
+              Please review your entries before continuing.
+            </p>
+
+            <button
+              type="submit"
+              className="auth-submit"
+            >
+              Review Scores
+            </button>
+          </form>
+        )}
+
+        {/* Student confirmation screen */}
+        {method === 'manual' && reviewing && (
+          <div>
+            <h2>Review Your NCAE Scores</h2>
+
+            <p>
+              Please check your information carefully before confirming.
+            </p>
+
+            <p>
+              <strong>Exam Year:</strong> {examYear || 'Not provided'}
+            </p>
+
+            {Object.entries(scoreData).map(([section, fields]) => (
+              <section key={section}>
+                <h3>
+                  {section === 'gsa'
+                    ? 'General Scholastic Aptitude'
+                    : section === 'shsTracks'
+                    ? 'Aptitude Test for SHS Tracks'
+                    : section === 'occupationalInterests'
+                    ? 'Occupational Interest Inventory'
+                    : 'Preferred Track and Strand'}
+                </h3>
+
+                {Object.entries(fields).map(([field, values]) => (
+                  <div key={field}>
+                    <strong>{field}</strong>
+
+                    {typeof values === 'object' && values !== null ? (
+                      Object.entries(values).map(([key, value]) => (
+                        <p key={key}>
+                          {key}: {value || 'Not entered'}
+                        </p>
+                      ))
+                    ) : (
+                      <p>{values || 'Not entered'}</p>
+                    )}
+                  </div>
+                ))}
+              </section>
+            ))}
+
+            <button
+              type="button"
+              className="auth-submit"
+              onClick={handleConfirmManualSubmit}
+              disabled={loading}
+            >
+              {loading ? 'Submitting...' : 'Confirm and Submit'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setReviewing(false)}
+              disabled={loading}
+            >
+              Go Back and Edit Scores
+            </button>
+          </div>
+        )}
+
+        {message && <p role="status">{message}</p>}
+
+        {/* Return to submission choices */}
+        {method && !reviewing && (
           <button
-            type="submit"
-            className="auth-submit"
-            disabled={loading}
+            type="button"
+            onClick={() => {
+              setMethod('')
+              setFile(null)
+              setMessage('')
+            }}
           >
-            {loading ? 'Uploading...' : 'Submit NCAE Certificate'}
+            Back to Submission Options
           </button>
-        </form>
+        )}
+
+        {method && reviewing && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setReviewing(false)
+              setMethod('')
+              setMessage('')
+            }}
+          >
+            Cancel
+          </button>
+        )}
 
         <p className="auth-switch">
           <Link to="/student/profile">Back to Student Profile</Link>

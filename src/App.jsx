@@ -1,16 +1,26 @@
 
+import { useEffect, useState } from 'react'
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Link,
+  useNavigate,
+} from 'react-router-dom'
+
 import Onboarding from './pages/student/Onboarding'
 import Dashboard from './pages/student/Dashboard'
 import NCAE from './pages/student/NCAE'
 import StudentProfile from './pages/student/StudentProfile'
-import { BrowserRouter, Routes, Route, Link } from 'react-router-dom'
 import Register from './pages/student/Register'
 import Login from './pages/student/Login'
 import ForgotPassword from './pages/student/ForgotPassword'
+import { supabase } from './services/supabase'
+
 import './App.css'
 
 
-function Home() {
+function HomePage() {
   return (
     <div className="app">
       <header className="navbar">
@@ -112,11 +122,138 @@ function Home() {
   )
 }
 
+
+// Checks whether a user already has an active session
+function HomeRoute() {
+  const navigate = useNavigate()
+  const [checking, setChecking] = useState(true)
+  const [errorMessage, setErrorMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    const checkSession = async () => {
+      const { data, error } = await supabase.auth.getSession()
+
+      if (!active) return
+
+      if (error) {
+        setErrorMessage(error.message)
+        setChecking(false)
+        return
+      }
+
+      const user = data.session?.user
+
+      // No active session: show the public Home page
+      if (!user) {
+        setChecking(false)
+        return
+      }
+
+      // Check whether this is an admin account
+      const role =
+        user.app_metadata?.role ||
+        user.user_metadata?.role
+
+      if (role === 'admin') {
+        setErrorMessage(
+          'Your account is recognized as an Admin, but the Admin Dashboard route has not been added yet.'
+        )
+        setChecking(false)
+        return
+      }
+
+      // Check student profile completion
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('profile_completed')
+        .eq('id', user.id)
+        .maybeSingle()
+
+      if (!active) return
+
+      if (profileError) {
+        setErrorMessage(profileError.message)
+        setChecking(false)
+        return
+      }
+
+      if (!profile || !profile.profile_completed) {
+        navigate('/student/profile', { replace: true })
+        return
+      }
+
+      // Check the four onboarding sections
+      const { data: preferences, error: preferencesError } = await supabase
+        .from('student_preferences')
+        .select('onboarding_completed')
+        .eq('student_id', user.id)
+        .maybeSingle()
+
+      if (!active) return
+
+      if (preferencesError) {
+        setErrorMessage(preferencesError.message)
+        setChecking(false)
+        return
+      }
+
+      if (!preferences || !preferences.onboarding_completed) {
+        navigate('/student/onboarding', { replace: true })
+      } else {
+        navigate('/student/dashboard', { replace: true })
+      }
+    }
+
+    checkSession()
+
+    return () => {
+      active = false
+    }
+  }, [navigate])
+
+  if (checking) {
+    return (
+      <div className="app">
+        <main className="hero">
+          <div className="hero-content">
+            <h2>Welcome to KURSONADA</h2>
+            <p>Checking your account...</p>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (errorMessage) {
+    return (
+      <div className="app">
+        <main className="hero">
+          <div className="hero-content">
+            <h2>Unable to open your account</h2>
+            <p>{errorMessage}</p>
+            <button
+              className="primary-btn"
+              onClick={() => window.location.reload()}
+            >
+              Try Again
+            </button>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  return <HomePage />
+}
+
+
 function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<HomeRoute />} />
         <Route path="/register" element={<Register />} />
         <Route path="/login" element={<Login />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
