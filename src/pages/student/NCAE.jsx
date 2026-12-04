@@ -33,8 +33,10 @@ function NCAE() {
   }
 
   const saveSubmission = async (submissionMethod, filePath = null) => {
-    const { data: { user }, error: userError } =
-      await supabase.auth.getUser()
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser()
 
     if (userError || !user) {
       throw new Error('Please log in again before submitting.')
@@ -46,7 +48,7 @@ function NCAE() {
         student_id: user.id,
         file_path: filePath,
         submission_method: submissionMethod,
-        score_data: scoreData,
+        score_data: submissionMethod === 'manual' ? scoreData : null,
         exam_year: examYear ? Number(examYear) : null,
         status: 'pending_review',
       })
@@ -54,7 +56,7 @@ function NCAE() {
     if (error) throw error
   }
 
-  // Upload certificate
+  // Upload certificate and save its submission record
   const handleUpload = async event => {
     event.preventDefault()
     setMessage('')
@@ -80,18 +82,37 @@ function NCAE() {
       return
     }
 
+    if (
+      examYear &&
+      (!Number.isInteger(Number(examYear)) ||
+        Number(examYear) < 1900 ||
+        Number(examYear) > new Date().getFullYear())
+    ) {
+      setMessage('Please enter a valid exam year.')
+      return
+    }
+
     setLoading(true)
 
+    let uploadedFilePath = null
+
     try {
-      const { data: { user }, error: userError } =
-        await supabase.auth.getUser()
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
 
       if (userError || !user) {
         throw new Error('Please log in again before submitting.')
       }
 
+      const safeFileName = file.name.replace(
+        /[^a-zA-Z0-9._-]/g,
+        '_'
+      )
+
       const filePath =
-        `${user.id}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+        `${user.id}/${crypto.randomUUID()}-${safeFileName}`
 
       const { error: uploadError } = await supabase.storage
         .from('ncae-certificates')
@@ -102,13 +123,34 @@ function NCAE() {
 
       if (uploadError) throw uploadError
 
+      uploadedFilePath = filePath
+
+      // Save uploaded certificate information in the database
+      await saveSubmission('upload', filePath)
+
       setMessage(
-        'Certificate uploaded successfully. Automatic score extraction is not connected yet. Your certificate has not been submitted for Admin review.'
+        'Your NCAE certificate has been uploaded and submitted successfully. It is now pending Admin review.'
       )
 
       setFile(null)
-      event.target.reset()
+      setExamYear('')
+      setMethod('')
+
     } catch (error) {
+      // Remove uploaded file if database submission failed
+      if (uploadedFilePath) {
+        const { error: removeError } = await supabase.storage
+          .from('ncae-certificates')
+          .remove([uploadedFilePath])
+
+        if (removeError) {
+          console.error(
+            'Could not remove uploaded certificate:',
+            removeError
+          )
+        }
+      }
+
       setMessage(error.message || 'Something went wrong.')
     } finally {
       setLoading(false)
@@ -271,7 +313,7 @@ function NCAE() {
               className="auth-submit"
               disabled={loading}
             >
-              {loading ? 'Uploading...' : 'Upload Certificate'}
+              {loading ? 'Uploading and Submitting...' : 'Upload Certificate'}
             </button>
           </form>
         )}
@@ -343,14 +385,9 @@ function NCAE() {
               }
             />
 
-            <p>
-              Please review your entries before continuing.
-            </p>
+            <p>Please review your entries before continuing.</p>
 
-            <button
-              type="submit"
-              className="auth-submit"
-            >
+            <button type="submit" className="auth-submit">
               Review Scores
             </button>
           </form>
@@ -427,8 +464,10 @@ function NCAE() {
             onClick={() => {
               setMethod('')
               setFile(null)
+              setExamYear('')
               setMessage('')
             }}
+            disabled={loading}
           >
             Back to Submission Options
           </button>
