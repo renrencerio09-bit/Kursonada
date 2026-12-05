@@ -15,6 +15,7 @@ import StudentProfile from './pages/student/StudentProfile'
 import Register from './pages/student/Register'
 import Login from './pages/student/Login'
 import ForgotPassword from './pages/student/ForgotPassword'
+import NCAEReview from './pages/admin/NCAEReview'
 import { supabase } from './services/supabase'
 
 import './App.css'
@@ -123,7 +124,6 @@ function HomePage() {
 }
 
 
-// Checks whether a user already has an active session
 function HomeRoute() {
   const navigate = useNavigate()
   const [checking, setChecking] = useState(true)
@@ -145,26 +145,18 @@ function HomeRoute() {
 
       const user = data.session?.user
 
-      // No active session: show the public Home page
       if (!user) {
         setChecking(false)
         return
       }
 
-      // Check whether this is an admin account
-      const role =
-        user.app_metadata?.role ||
-        user.user_metadata?.role
+      const role = user.app_metadata?.role
 
       if (role === 'admin') {
-        setErrorMessage(
-          'Your account is recognized as an Admin, but the Admin Dashboard route has not been added yet.'
-        )
-        setChecking(false)
+        navigate('/admin/ncae-review', { replace: true })
         return
       }
 
-      // Check student profile completion
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
         .select('profile_completed')
@@ -184,7 +176,6 @@ function HomeRoute() {
         return
       }
 
-      // Check the four onboarding sections
       const { data: preferences, error: preferencesError } = await supabase
         .from('student_preferences')
         .select('onboarding_completed')
@@ -249,6 +240,61 @@ function HomeRoute() {
 }
 
 
+function AdminRoute() {
+  const [status, setStatus] = useState('checking')
+
+  useEffect(() => {
+    let active = true
+
+    const checkAdmin = async () => {
+      const { data, error } = await supabase.auth.getUser()
+
+      if (!active) return
+
+      if (error || !data.user) {
+        setStatus('unauthorized')
+        return
+      }
+
+      if (data.user.app_metadata?.role !== 'admin') {
+        setStatus('unauthorized')
+        return
+      }
+
+      setStatus('allowed')
+    }
+
+    checkAdmin()
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (status === 'checking') {
+    return <p>Checking administrator access...</p>
+  }
+
+  if (status === 'unauthorized') {
+    return (
+      <div className="app">
+        <main className="hero">
+          <div className="hero-content">
+            <h2>Access denied</h2>
+            <p>This page is only available to authorized administrators.</p>
+            <Link to="/login">
+              <button className="primary-btn">Go to Login</button>
+            </Link>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  return <NCAEReview />
+}
+
+
 function App() {
   return (
     <BrowserRouter>
@@ -257,10 +303,13 @@ function App() {
         <Route path="/register" element={<Register />} />
         <Route path="/login" element={<Login />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
+
         <Route path="/student/profile" element={<StudentProfile />} />
         <Route path="/student/ncae" element={<NCAE />} />
         <Route path="/student/dashboard" element={<Dashboard />} />
         <Route path="/student/onboarding" element={<Onboarding />} />
+
+        <Route path="/admin/ncae-review" element={<AdminRoute />} />
       </Routes>
     </BrowserRouter>
   )
